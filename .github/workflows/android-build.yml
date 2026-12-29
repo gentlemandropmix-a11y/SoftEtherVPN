@@ -20,58 +20,106 @@ jobs:
     name: Build Android APK
     runs-on: ubuntu-24.04
 
+    env:
+      ANDROID_PLATFORM: "36"
+      ANDROID_NDK_VERSION: "30.0.16248370"
+      ANDROID_CMAKE_VERSION: "4.1.2"
+      VCPKG_DEFAULT_TRIPLET: "arm64-android"
+
     steps:
+      # 1. Download source code and submodules
       - name: Checkout source
         uses: actions/checkout@v7
         with:
           submodules: recursive
           fetch-depth: 0
 
+      # 2. Install Java
       - name: Set up Java
         uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: '25'
+          java-version: "25"
 
+      # 3. Install Android SDK
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
 
+      # 4. Install Android SDK packages
       - name: Install Android dependencies
         run: |
           sdkmanager --install \
             "platform-tools" \
             "platforms;android-36" \
             "build-tools;36.0.0" \
-            "ndk;30.0.16248370" \
-            "cmake;4.1.2"
+            "ndk;${ANDROID_NDK_VERSION}" \
+            "cmake;${ANDROID_CMAKE_VERSION}"
 
-      - name: Set Android environment
+      # 5. Configure Android environment
+      - name: Configure Android environment
         run: |
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> $GITHUB_ENV
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION" >> $GITHUB_ENV
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION" >> $GITHUB_ENV
 
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION"
+
+          test -d "$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION"
+
+      # 6. Install vcpkg
       - name: Install vcpkg
         run: |
           git clone --depth 1 https://github.com/microsoft/vcpkg.git "$HOME/vcpkg"
+
           "$HOME/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
+
           echo "VCPKG_ROOT=$HOME/vcpkg" >> $GITHUB_ENV
 
-      - name: Verify environment
+      # 7. Verify dependencies
+      - name: Verify build environment
         run: |
           java -version
           git submodule status
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          echo "ANDROID_NDK_HOME=$ANDROID_NDK_HOME"
-          echo "VCPKG_ROOT=$VCPKG_ROOT"
+          "$HOME/vcpkg/vcpkg" version
 
+          echo "Android SDK: $ANDROID_HOME"
+          echo "Android NDK: $ANDROID_NDK_HOME"
+          echo "vcpkg: $HOME/vcpkg"
+
+          test -f vcpkg.json
+          test -f SoftEtherVPN-Android/CMakeLists.txt
+          test -f SoftEtherVPN-Android/gradlew
+
+      # 8. Build Android APK
       - name: Build Android APK
         working-directory: SoftEtherVPN-Android
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon assembleDebug \
+
+          ./gradlew --no-daemon \
+            --stacktrace \
+            --info \
+            assembleDebug \
             -Pvcpkg.root="$HOME/vcpkg" \
             -Pvcpkg.triplet=arm64-android
 
+      # 9. Upload diagnostic logs if build fails
+      - name: Upload build diagnostic logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: VPN-Gate-Build-Logs
+          path: |
+            SoftEtherVPN-Android/app/.cxx/**
+            SoftEtherVPN-Android/.cxx/**
+            SoftEtherVPN-Android/app/build/**
+            SoftEtherVPN-Android/build/**
+          if-no-files-found: warn
+          retention-days: 7
+
+      # 10. Upload APK
       - name: Upload APK
+        if: success()
         uses: actions/upload-artifact@v7
         with:
           name: VPN-Gate-Android-APK
